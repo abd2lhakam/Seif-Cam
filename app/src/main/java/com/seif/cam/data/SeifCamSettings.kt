@@ -71,6 +71,10 @@ class SeifCamSettings(context: Context) {
         get() = prefs.getInt("video_fps", 30)
         set(value) = prefs.edit().putInt("video_fps", value).apply()
 
+    var aiEnhanceLevel: String
+        get() = prefs.getString("ai_enhance_level", "AUTO") ?: "AUTO"
+        set(value) = prefs.edit().putString("ai_enhance_level", value).apply()
+
     var aspectRatio: String
         get() = prefs.getString("aspect_ratio", "4:3") ?: "4:3"
         set(value) = prefs.edit().putString("aspect_ratio", value).apply()

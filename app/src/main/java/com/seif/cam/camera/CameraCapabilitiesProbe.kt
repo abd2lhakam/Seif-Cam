@@ -170,7 +170,7 @@ object CameraCapabilitiesProbe {
 
     fun buildDiagnosticsReport(lenses: List<CameraLensInfo>): String {
         val sb = StringBuilder()
-        sb.appendLine("Seif Cam v1.2.0 — Honor / Android Camera2 Report")
+        sb.appendLine("Seif Cam v1.3.0 — Honor / Android Camera2 Report")
         sb.appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
         sb.appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
         sb.appendLine("Detected Lenses: ${lenses.size}")

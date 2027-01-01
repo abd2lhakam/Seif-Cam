@@ -75,6 +75,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.graphics.graphicsLayer
+import com.seif.cam.camera.AiEnhanceLevel
+import com.seif.cam.camera.AiImageEnhancer
 import com.seif.cam.camera.Camera2Controller
 import com.seif.cam.camera.ColorLooks
 import com.seif.cam.camera.HistogramAnalyzer
@@ -141,6 +144,11 @@ fun CameraScreen(
     var activeLook by remember { mutableStateOf(ColorLooks.byId(settings.lookId)) }
     var lookIntensity by remember { mutableFloatStateOf(settings.lookIntensity) }
     var rawEnabled by remember { mutableStateOf(settings.saveRawDng) }
+    var aiLevel by remember {
+        mutableStateOf(
+            runCatching { AiEnhanceLevel.valueOf(settings.aiEnhanceLevel) }.getOrDefault(AiEnhanceLevel.AUTO)
+        )
+    }
 
     var isCapturing by remember { mutableStateOf(false) }
     var isRecording by remember { mutableStateOf(false) }
@@ -286,8 +294,16 @@ fun CameraScreen(
                 controller.captureNightBurst(frameCount = 3, jpegQuality = settings.jpegQuality) { frames, meta ->
                     scope.launch {
                         val merged = ImageProcessor.mergeNightFrames(frames, settings.jpegQuality)
+                        val hwMax = (lens.maxZoom).coerceAtLeast(1f)
+                        val extraCrop = (zoom / hwMax).coerceAtLeast(1f)
+                        val aiEnhanced = AiImageEnhancer.enhanceAndCrop(
+                            jpegBytes = merged,
+                            extraDigitalCropFactor = extraCrop,
+                            enhanceLevel = aiLevel,
+                            jpegQuality = settings.jpegQuality
+                        )
                         val processed = ImageProcessor.processJpeg(
-                            rawJpegBytes = merged,
+                            rawJpegBytes = aiEnhanced,
                             look = activeLook,
                             lookIntensity = lookIntensity,
                             mirrorHorizontal = lens.isFront && settings.mirrorSelfie,
@@ -311,8 +327,16 @@ fun CameraScreen(
                     jpegQuality = settings.jpegQuality,
                     onJpegReady = { rawJpeg, meta ->
                         scope.launch {
+                            val hwMax = (lens.maxZoom).coerceAtLeast(1f)
+                            val extraCrop = (zoom / hwMax).coerceAtLeast(1f)
+                            val aiEnhanced = AiImageEnhancer.enhanceAndCrop(
+                                jpegBytes = rawJpeg,
+                                extraDigitalCropFactor = extraCrop,
+                                enhanceLevel = aiLevel,
+                                jpegQuality = settings.jpegQuality
+                            )
                             val processed = ImageProcessor.processJpeg(
-                                rawJpegBytes = rawJpeg,
+                                rawJpegBytes = aiEnhanced,
                                 look = activeLook,
                                 lookIntensity = lookIntensity,
                                 mirrorHorizontal = lens.isFront && settings.mirrorSelfie,
@@ -349,7 +373,7 @@ fun CameraScreen(
         controller.updateSettings(
             manualSettings = manual,
             flashMode = flashMode,
-            zoom = zoom,
+            zoom = zoom.coerceAtMost(activeLens?.maxZoom ?: 8f),
             isProMode = mode == CameraMode.PRO
         )
     }
@@ -517,6 +541,36 @@ fun CameraScreen(
                     }
                 }
 
+                Text(
+                    text = aiLevel.label,
+                    color = when (aiLevel) {
+                        AiEnhanceLevel.PRO -> AmoledBlack
+                        AiEnhanceLevel.AUTO -> AmoledBlack
+                        AiEnhanceLevel.OFF -> Color.White.copy(alpha = 0.72f)
+                    },
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            when (aiLevel) {
+                                AiEnhanceLevel.PRO -> LeicaAmber
+                                AiEnhanceLevel.AUTO -> SeifTeal
+                                AiEnhanceLevel.OFF -> Color.White.copy(alpha = 0.12f)
+                            }
+                        )
+                        .clickable {
+                            aiLevel = when (aiLevel) {
+                                AiEnhanceLevel.OFF -> AiEnhanceLevel.AUTO
+                                AiEnhanceLevel.AUTO -> AiEnhanceLevel.PRO
+                                AiEnhanceLevel.PRO -> AiEnhanceLevel.OFF
+                            }
+                            settings.aiEnhanceLevel = aiLevel.name
+                        }
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                )
+
                 IconButton(onClick = { showLooks = !showLooks }) {
                     Icon(
                         Icons.Default.FilterVintage,
@@ -539,9 +593,8 @@ fun CameraScreen(
                     .background(Color.Black)
                     .pointerInput(activeLens) {
                         detectTransformGestures { _, _, zoomChange, _ ->
-                            val maxZ = activeLens?.maxZoom ?: 4f
                             if (zoomChange != 1f) {
-                                zoom = (zoom * zoomChange).coerceIn(1f, maxZ)
+                                zoom = (zoom * zoomChange).coerceIn(1f, 100f)
                             }
                         }
                     }
@@ -577,7 +630,14 @@ fun CameraScreen(
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val hwMax = (activeLens?.maxZoom ?: 8f).coerceAtLeast(1f)
+                            val extra = (zoom / hwMax).coerceIn(1f, 20f)
+                            scaleX = extra
+                            scaleY = extra
+                        }
                 )
 
                 CompositionGridOverlay(gridType = settings.gridType)
@@ -633,47 +693,118 @@ fun CameraScreen(
                     }
                 }
 
-                // Lens switcher pills + Zoom readout
-                Row(
+                // Zoom target mini-indicator when >= 10x
+                if (zoom >= 10f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 10.dp, top = 42.dp)
+                            .size(width = 56.dp, height = 74.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(6.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val boxScale = (1f / (zoom / 5f)).coerceIn(0.14f, 0.72f)
+                        Box(
+                            modifier = Modifier
+                                .size(width = (56 * boxScale).dp, height = (74 * boxScale).dp)
+                                .border(1.5.dp, LeicaAmber, RoundedCornerShape(2.dp))
+                        )
+                        Text(
+                            text = "${zoom.toInt()}x",
+                            color = LeicaAmber,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 2.dp)
+                        )
+                    }
+                }
+
+                // Hybrid Lens & 1x–100x Zoom Presets Bar
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.Black.copy(alpha = 0.52f))
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(bottom = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (activeLens?.isFront == false && backLenses.size >= 2) {
-                        backLenses.forEach { lens ->
-                            val selected = lens.cameraId == activeLens?.cameraId
+                    if (activeLens?.isFront == false && activeLens?.displayName == "1x") {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.Black.copy(alpha = 0.48f))
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(1f, 2f, 5f, 10f, 30f, 100f).forEach { zPreset ->
+                                val active = kotlin.math.abs(zoom - zPreset) < (if (zPreset >= 10f) 4f else 0.4f)
+                                Text(
+                                    text = "${zPreset.toInt()}x",
+                                    color = if (active) AmoledBlack else Color.White.copy(alpha = 0.85f),
+                                    fontSize = 9.sp,
+                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(
+                                            when {
+                                                active && zPreset >= 30f -> LeicaAmber
+                                                active -> SeifTeal
+                                                else -> Color.Transparent
+                                            }
+                                        )
+                                        .clickable { zoom = zPreset }
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.56f))
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (activeLens?.isFront == false && backLenses.size >= 2) {
+                            backLenses.forEach { lens ->
+                                val selected = lens.cameraId == activeLens?.cameraId
+                                Text(
+                                    text = if (selected && zoom > 1.05f) {
+                                        if (zoom >= 10f) "${zoom.toInt()}x" else String.format("%.1fx", zoom)
+                                    } else lens.displayName,
+                                    color = if (selected) AmoledBlack else Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (selected) SeifTeal else Color.Transparent)
+                                        .clickable {
+                                            zoom = 1f
+                                            activeLens = lens
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else {
                             Text(
-                                text = if (selected && zoom > 1.05f) String.format("%.1fx", zoom) else lens.displayName,
-                                color = if (selected) AmoledBlack else Color.White,
+                                text = if (zoom >= 10f) "${zoom.toInt()}x" else String.format("%.1fx", zoom),
+                                color = SeifTeal,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) SeifTeal else Color.Transparent)
-                                    .clickable {
-                                        zoom = 1f
-                                        activeLens = lens
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .clickable { zoom = if (zoom < 1.8f) 2f else 1f }
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
                             )
                         }
-                    } else {
-                        Text(
-                            text = String.format("%.1fx", zoom),
-                            color = SeifTeal,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier
-                                .clickable { zoom = if (zoom < 1.8f) 2f else 1f }
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
                     }
                 }
 
