@@ -663,7 +663,7 @@ fun CameraScreen(
                 }
 
                 // Shutter flash animation
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = shutterFlash,
                     enter = fadeIn(),
                     exit = fadeOut()
