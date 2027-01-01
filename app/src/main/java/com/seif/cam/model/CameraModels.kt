@@ -65,6 +65,7 @@ data class CameraLensInfo(
     val supportsRaw: Boolean,
     val supportsManualSensor: Boolean,
     val supportsOis: Boolean,
+    val supportsEis: Boolean = false,
     val isoMin: Int,
     val isoMax: Int,
     val exposureMinNs: Long,
@@ -75,6 +76,7 @@ data class CameraLensInfo(
     val evMax: Int,
     val evStep: Float,
     val maxJpegSize: Size,
+    val highResAvailable: Boolean = false,
     val supportedVideoSizes: List<Size>,
     val sensorOrientation: Int
 )

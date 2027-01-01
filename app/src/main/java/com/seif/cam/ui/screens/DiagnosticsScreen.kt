@@ -134,12 +134,12 @@ fun DiagnosticsScreen(
                         )
                     }
                     Text(
-                        text = "RAW DNG: ${if (lens.supportsRaw) "مدعوم" else "غير متاح"}  •  Manual: ${if (lens.supportsManualSensor) "كامل" else "محدود"}  •  OIS: ${if (lens.supportsOis) "نعم" else "لا"}",
+                        text = "RAW DNG: ${if (lens.supportsRaw) "مدعوم" else "غير متاح"}  •  Manual: ${if (lens.supportsManualSensor) "كامل" else "محدود"}  •  OIS: ${if (lens.supportsOis) "نعم" else "لا"}  •  EIS: ${if (lens.supportsEis) "نعم" else "لا"}",
                         color = TextSecondary,
                         fontSize = 12.sp
                     )
                     Text(
-                        text = "ISO ${lens.isoMin}–${lens.isoMax}  •  ${lens.focalLengthMm.toInt()}mm f/${String.format("%.1f", lens.aperture)}  •  Max ${lens.maxJpegSize.width}×${lens.maxJpegSize.height}",
+                        text = "ISO ${lens.isoMin}–${lens.isoMax}  •  ${lens.focalLengthMm.toInt()}mm f/${String.format("%.1f", lens.aperture)}  •  Max ${lens.maxJpegSize.width}×${lens.maxJpegSize.height}${if (lens.highResAvailable) " (HiRes)" else ""}",
                         color = TextSecondary,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace

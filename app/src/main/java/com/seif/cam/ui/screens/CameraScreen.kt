@@ -293,18 +293,10 @@ fun CameraScreen(
                     }
                 }
             } else {
-                var pendingRawStream: OutputStream? = null
-                val rawFactory: (() -> OutputStream?)? = if (rawEnabled && lens.supportsRaw) {
-                    {
-                        var stream: OutputStream? = null
-                        runCatching {
-                            val pair = kotlinx.coroutines.runBlocking { repo.openRawOutputStream() }
-                            stream = pair?.second
-                            pendingRawStream = stream
-                        }
-                        stream
-                    }
+                val rawStream = if (rawEnabled && lens.supportsRaw) {
+                    repo.openRawOutputStream()?.second
                 } else null
+                val rawFactory: (() -> OutputStream?)? = rawStream?.let { s -> { s } }
 
                 controller.capturePhoto(
                     jpegQuality = settings.jpegQuality,
@@ -326,7 +318,6 @@ fun CameraScreen(
                     },
                     onRawStreamFactory = rawFactory
                 )
-                pendingRawStream?.flush()
             }
         }
     }

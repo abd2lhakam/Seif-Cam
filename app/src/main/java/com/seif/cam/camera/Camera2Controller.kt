@@ -328,11 +328,17 @@ class Camera2Controller(
 
         builder.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
 
-        // OIS when available
+        // OIS when available + EIS for smooth handheld Honor video
         if (lens.supportsOis) {
             builder.set(
                 CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
                 CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+            )
+        }
+        if (isVideoMode && lens.supportsEis) {
+            builder.set(
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
             )
         }
 
@@ -450,6 +456,13 @@ class Camera2Controller(
                             val chars = cameraManager.getCameraCharacteristics(lens.cameraId)
                             rawFactory.invoke()?.use { out ->
                                 DngCreator(chars, result).use { creator ->
+                                    val exifOrient = when (lens.sensorOrientation) {
+                                        90 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90
+                                        180 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180
+                                        270 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270
+                                        else -> androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+                                    }
+                                    creator.setOrientation(exifOrient)
                                     creator.writeImage(out, rawImg)
                                 }
                             }
@@ -495,13 +508,20 @@ class Camera2Controller(
         burstTargetCount = frameCount.coerceIn(2, 4)
         burstCallback = onComplete
 
-        val requests = (0 until burstTargetCount).mapNotNull {
+        val evOffsets = listOf(-1, 0, 1, 0)
+        val requests = (0 until burstTargetCount).mapNotNull { idx ->
             runCatching {
                 device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                     addTarget(reader.surface)
                     set(CaptureRequest.JPEG_QUALITY, jpegQuality.coerceIn(85, 100).toByte())
                     set(CaptureRequest.JPEG_ORIENTATION, lens.sensorOrientation)
                     applyParametersToBuilder(this)
+                    if (lens.supportsManualSensor && currentManual.iso == null && currentManual.shutterSpeedNs == null) {
+                        val evShift = evOffsets.getOrElse(idx) { 0 }
+                        set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evShift.coerceIn(lens.evMin, lens.evMax))
+                    }
+                    set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
+                    set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
                 }.build()
             }.getOrNull()
         }
@@ -536,6 +556,8 @@ class Camera2Controller(
             it.width == resolution.width && it.height == resolution.height
         } ?: lens.supportedVideoSizes.firstOrNull {
             it.width == 1920 && it.height == 1080
+        } ?: lens.supportedVideoSizes.firstOrNull {
+            it.width == 1280 && it.height == 720
         } ?: lens.supportedVideoSizes.firstOrNull() ?: Size(1920, 1080)
 
         currentVideoFile = outputFile

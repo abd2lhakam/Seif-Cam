@@ -17,22 +17,44 @@ object CameraCapabilitiesProbe {
     fun probeAllLenses(context: Context): List<CameraLensInfo> {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val lenses = mutableListOf<CameraLensInfo>()
-        val seenBackIds = mutableSetOf<String>()
-        val seenFrontIds = mutableSetOf<String>()
+        val seenIds = mutableSetOf<String>()
 
-        for (id in runCatching { manager.cameraIdList }.getOrDefault(emptyArray())) {
-            val info = runCatching { inspectCamera(manager, id) }.getOrNull() ?: continue
-            if (info.isFront) {
-                if (seenFrontIds.add(info.cameraId)) lenses += info
-            } else {
-                if (seenBackIds.add(info.cameraId)) lenses += info
+        val logicalIds = runCatching { manager.cameraIdList }.getOrDefault(emptyArray()).toList()
+        val candidateIds = LinkedHashSet<String>(logicalIds)
+
+        // Also probe physical sub-camera IDs on Android 9+ (Honor / MagicOS multi-lens setups)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            for (id in logicalIds) {
+                runCatching {
+                    val chars = manager.getCameraCharacteristics(id)
+                    chars.physicalCameraIds.forEach { physId ->
+                        candidateIds.add(physId)
+                    }
+                }
             }
         }
 
-        val sortedBack = lenses.filter { !it.isFront }.sortedBy { it.focalLengthMm }
-        val sortedFront = lenses.filter { it.isFront }
+        // Gentle probe of common hidden auxiliary lens IDs ("2", "3", "4") on OEM skins
+        for (extraId in listOf("2", "3", "4")) {
+            if (!candidateIds.contains(extraId)) {
+                val ok = runCatching { manager.getCameraCharacteristics(extraId) }.isSuccess
+                if (ok) candidateIds.add(extraId)
+            }
+        }
 
-        // Assign user-friendly labels based on focal length relative to main (~23-28mm eq)
+        for (id in candidateIds) {
+            if (!seenIds.add(id)) continue
+            val info = runCatching { inspectCamera(manager, id) }.getOrNull() ?: continue
+            // Skip duplicate back logical wrappers only if they have exact same focal length as an existing non-primary ID
+            lenses += info
+        }
+
+        val sortedBack = lenses.filter { !it.isFront }
+            .distinctBy { "${it.focalLengthMm.roundToInt()}_${it.maxJpegSize.width}x${it.maxJpegSize.height}" }
+            .sortedBy { it.focalLengthMm }
+        val sortedFront = lenses.filter { it.isFront }
+            .distinctBy { "${it.focalLengthMm.roundToInt()}_${it.maxJpegSize.width}x${it.maxJpegSize.height}" }
+
         val labeledBack = sortedBack.mapIndexed { idx, lens ->
             val label = when {
                 sortedBack.size == 1 -> "1x"
@@ -68,6 +90,9 @@ object CameraCapabilitiesProbe {
         val oisModes = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: IntArray(0)
         val supportsOis = oisModes.contains(CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_ON)
 
+        val eisModes = chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: IntArray(0)
+        val supportsEis = eisModes.contains(CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+
         val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
         val expRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
         val minFocus = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
@@ -82,8 +107,10 @@ object CameraCapabilitiesProbe {
         val evStep = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0.33f
 
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-        val jpegSizes = map?.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
-        val maxJpeg = jpegSizes.maxByOrNull { it.width.toLong() * it.height.toLong() } ?: Size(4000, 3000)
+        val standardJpegs = map?.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+        val highResJpegs = map?.getHighResolutionOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+        val allJpegs = (standardJpegs + highResJpegs).distinctBy { "${it.width}x${it.height}" }
+        val maxJpeg = allJpegs.maxByOrNull { it.width.toLong() * it.height.toLong() } ?: Size(3264, 2448)
 
         val videoSizes = map?.getOutputSizes(MediaRecorder::class.java)?.toList().orEmpty()
             .filter { it.width >= 1280 && it.height >= 720 }
@@ -114,6 +141,7 @@ object CameraCapabilitiesProbe {
             supportsRaw = supportsRaw,
             supportsManualSensor = supportsManualSensor,
             supportsOis = supportsOis,
+            supportsEis = supportsEis,
             isoMin = isoRange?.lower ?: 100,
             isoMax = (isoRange?.upper ?: 3200).coerceAtMost(12800),
             exposureMinNs = expRange?.lower ?: 100_000L,
@@ -124,6 +152,7 @@ object CameraCapabilitiesProbe {
             evMax = evRange?.upper ?: 6,
             evStep = evStep,
             maxJpegSize = maxJpeg,
+            highResAvailable = highResJpegs.isNotEmpty(),
             supportedVideoSizes = videoSizes,
             sensorOrientation = sensorOrientation
         )
@@ -131,7 +160,7 @@ object CameraCapabilitiesProbe {
 
     fun buildDiagnosticsReport(lenses: List<CameraLensInfo>): String {
         val sb = StringBuilder()
-        sb.appendLine("Seif Cam v1.0.0 — Honor / Android Camera2 Report")
+        sb.appendLine("Seif Cam v1.1.0 — Honor / Android Camera2 Report")
         sb.appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
         sb.appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
         sb.appendLine("Detected Lenses: ${lenses.size}")
@@ -141,11 +170,11 @@ object CameraCapabilitiesProbe {
             sb.appendLine("  • Hardware Level: ${l.hardwareLevel}")
             sb.appendLine("  • RAW (DNG): ${if (l.supportsRaw) "Supported" else "No"}")
             sb.appendLine("  • Manual Sensor: ${if (l.supportsManualSensor) "Supported" else "Limited"}")
-            sb.appendLine("  • OIS: ${if (l.supportsOis) "Yes" else "No"}")
+            sb.appendLine("  • OIS: ${if (l.supportsOis) "Yes" else "No"}  •  EIS: ${if (l.supportsEis) "Yes" else "No"}")
             sb.appendLine("  • Focal Eq: ${l.focalLengthMm.toInt()}mm  f/${String.format("%.1f", l.aperture)}")
             sb.appendLine("  • ISO: ${l.isoMin} – ${l.isoMax}")
-            sb.appendLine("  • Max JPEG: ${l.maxJpegSize.width}×${l.maxJpegSize.height}")
-            sb.appendLine("  • Video: ${l.supportedVideoSizes.take(3).joinToString { "${it.width}x${it.height}" }}")
+            sb.appendLine("  • Max JPEG: ${l.maxJpegSize.width}×${l.maxJpegSize.height}${if (l.highResAvailable) " (High-Res)" else ""}")
+            sb.appendLine("  • Video: ${l.supportedVideoSizes.take(4).joinToString { "${it.width}x${it.height}" }}")
             sb.appendLine()
         }
         return sb.toString()
