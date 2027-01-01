@@ -49,22 +49,30 @@ object CameraCapabilitiesProbe {
             lenses += info
         }
 
-        val sortedBack = lenses.filter { !it.isFront }
+        val backCandidates = lenses.filter { !it.isFront }
             .distinctBy { "${it.focalLengthMm.roundToInt()}_${it.maxJpegSize.width}x${it.maxJpegSize.height}" }
-            .sortedBy { it.focalLengthMm }
-        val sortedFront = lenses.filter { it.isFront }
-            .distinctBy { "${it.focalLengthMm.roundToInt()}_${it.maxJpegSize.width}x${it.maxJpegSize.height}" }
+        val mainBack = backCandidates.maxByOrNull { it.maxJpegSize.width.toLong() * it.maxJpegSize.height.toLong() }
 
-        val labeledBack = sortedBack.mapIndexed { idx, lens ->
+        val labeledBack = backCandidates.map { lens ->
+            val pixels = lens.maxJpegSize.width.toLong() * lens.maxJpegSize.height.toLong()
             val label = when {
-                sortedBack.size == 1 -> "1x"
+                lens.cameraId == mainBack?.cameraId -> "1x"
                 lens.focalLengthMm < 19f -> "0.6x"
-                lens.focalLengthMm > 45f -> "${(lens.focalLengthMm / 24f).roundToInt().coerceAtLeast(2)}x"
-                idx == 0 && sortedBack.size >= 2 && sortedBack.first().focalLengthMm < 21f -> "0.6x"
-                else -> "1x"
+                pixels <= 2_600_000L && backCandidates.size >= 2 -> "MACRO"
+                lens.focalLengthMm > 42f -> "${(lens.focalLengthMm / 24f).roundToInt().coerceAtLeast(2)}x"
+                else -> "AUX"
             }
             lens.copy(displayName = label)
+        }.sortedBy {
+            when (it.displayName) {
+                "0.6x" -> 0
+                "1x" -> 1
+                "MACRO" -> 2
+                else -> 3
+            }
         }
+        val sortedFront = lenses.filter { it.isFront }
+            .distinctBy { "${it.focalLengthMm.roundToInt()}_${it.maxJpegSize.width}x${it.maxJpegSize.height}" }
         val labeledFront = sortedFront.map { it.copy(displayName = "SELFIE") }
 
         return labeledBack + labeledFront
@@ -92,6 +100,7 @@ object CameraCapabilitiesProbe {
 
         val eisModes = chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: IntArray(0)
         val supportsEis = eisModes.contains(CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+        val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
 
         val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
         val expRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
@@ -142,6 +151,7 @@ object CameraCapabilitiesProbe {
             supportsManualSensor = supportsManualSensor,
             supportsOis = supportsOis,
             supportsEis = supportsEis,
+            hasFlash = hasFlash,
             isoMin = isoRange?.lower ?: 100,
             isoMax = (isoRange?.upper ?: 3200).coerceAtMost(12800),
             exposureMinNs = expRange?.lower ?: 100_000L,
@@ -160,7 +170,7 @@ object CameraCapabilitiesProbe {
 
     fun buildDiagnosticsReport(lenses: List<CameraLensInfo>): String {
         val sb = StringBuilder()
-        sb.appendLine("Seif Cam v1.1.0 — Honor / Android Camera2 Report")
+        sb.appendLine("Seif Cam v1.2.0 — Honor / Android Camera2 Report")
         sb.appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
         sb.appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
         sb.appendLine("Detected Lenses: ${lenses.size}")
@@ -170,7 +180,7 @@ object CameraCapabilitiesProbe {
             sb.appendLine("  • Hardware Level: ${l.hardwareLevel}")
             sb.appendLine("  • RAW (DNG): ${if (l.supportsRaw) "Supported" else "No"}")
             sb.appendLine("  • Manual Sensor: ${if (l.supportsManualSensor) "Supported" else "Limited"}")
-            sb.appendLine("  • OIS: ${if (l.supportsOis) "Yes" else "No"}  •  EIS: ${if (l.supportsEis) "Yes" else "No"}")
+            sb.appendLine("  • OIS: ${if (l.supportsOis) "Yes" else "No"}  •  EIS: ${if (l.supportsEis) "Yes" else "No"}  •  Flash: ${if (l.hasFlash) "Yes" else "No"}")
             sb.appendLine("  • Focal Eq: ${l.focalLengthMm.toInt()}mm  f/${String.format("%.1f", l.aperture)}")
             sb.appendLine("  • ISO: ${l.isoMin} – ${l.isoMax}")
             sb.appendLine("  • Max JPEG: ${l.maxJpegSize.width}×${l.maxJpegSize.height}${if (l.highResAvailable) " (High-Res)" else ""}")

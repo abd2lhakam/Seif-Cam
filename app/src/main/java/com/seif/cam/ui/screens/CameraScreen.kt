@@ -9,6 +9,9 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.content.Intent
+import android.net.Uri
+import android.view.OrientationEventListener
 import android.view.TextureView
 import android.view.View
 import android.widget.Toast
@@ -150,6 +153,8 @@ fun CameraScreen(
     var liveShutterNs by remember { mutableStateOf<Long?>(null) }
     var hudState by remember { mutableStateOf(HudState()) }
     var lastThumb by remember { mutableStateOf<Bitmap?>(null) }
+    var lastSavedUri by remember { mutableStateOf<Uri?>(null) }
+    var lastSavedIsVideo by remember { mutableStateOf(false) }
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
 
     val controller = remember {
@@ -183,6 +188,10 @@ fun CameraScreen(
     fun refreshLastThumb() {
         scope.launch {
             val latest = repo.loadRecentMedia(1).firstOrNull()
+            if (latest != null) {
+                lastSavedUri = latest.uri
+                lastSavedIsVideo = latest.isVideo
+            }
             if (latest != null && !latest.isVideo) {
                 lastThumb = withContext(Dispatchers.IO) {
                     runCatching {
@@ -237,7 +246,7 @@ fun CameraScreen(
                     scope.launch {
                         val uri = repo.publishVideoToGallery(file)
                         if (uri != null) {
-                            Toast.makeText(context, "تم حفظ الفيديو في Movies/SeifCam", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "تم حفظ الفيديو في DCIM/Camera", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -384,6 +393,21 @@ fun CameraScreen(
         if (focusPoint != null && !manual.aeAfLocked) {
             delay(2200L)
             focusPoint = null
+        }
+    }
+
+    // Physical device orientation listener for true portrait & landscape capture
+    DisposableEffect(Unit) {
+        val orientationListener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation != ORIENTATION_UNKNOWN) {
+                    controller.setDeviceOrientation(orientation)
+                }
+            }
+        }
+        orientationListener.enable()
+        onDispose {
+            orientationListener.disable()
         }
     }
 
@@ -754,7 +778,19 @@ fun CameraScreen(
                         .clip(RoundedCornerShape(14.dp))
                         .background(SurfaceDark)
                         .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                        .clickable(onClick = onOpenGallery),
+                        .clickable {
+                            val uri = lastSavedUri
+                            if (uri != null) {
+                                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(uri, if (lastSavedIsVideo) "video/*" else "image/*")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                val opened = runCatching { context.startActivity(viewIntent) }.isSuccess
+                                if (!opened) onOpenGallery()
+                            } else {
+                                onOpenGallery()
+                            }
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     if (lastThumb != null) {

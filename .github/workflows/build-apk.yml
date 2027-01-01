@@ -49,19 +49,19 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'seifcam123' }}
         run: |
           gradle assembleRelease --stacktrace --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk SeifCam-v1.1.0.apk
-          ls -lh SeifCam-v1.1.0.apk
+          cp app/build/outputs/apk/release/app-release.apk SeifCam-v1.2.0.apk
+          ls -lh SeifCam-v1.2.0.apk
 
       - name: Publish Release APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0-${{ github.run_number }}
-          name: Seif Cam v1.1.0 (Build #${{ github.run_number }})
+          tag_name: v1.2.0-${{ github.run_number }}
+          name: Seif Cam v1.2.0 (Build #${{ github.run_number }})
           body: |
-            إصدار تلقائي من **Seif Cam v1.1.0** (Release APK) جاهز للتثبيت على هواتف **Honor / Android**.
+            إصدار تلقائي من **Seif Cam v1.2.0** (Release APK) جاهز للتثبيت على هواتف **Honor / Android**.
             - محرك Camera2 كامل (Auto / Pro / Night / Video 4K)
             - تصوير RAW (DNG) + JPEG بجودة عالية
             - فلاتر ألوان سينمائية لحظية (Leica / Kodak Portra / Cinematic / Noir / Golden Hour)
             - أدوات المحترفين: Histogram + Horizon Level + Zebra + Focus Peaking + Grid
-          files: SeifCam-v1.1.0.apk
+          files: SeifCam-v1.2.0.apk
           make_latest: true

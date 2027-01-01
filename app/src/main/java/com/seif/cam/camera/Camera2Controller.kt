@@ -67,6 +67,22 @@ class Camera2Controller(
     private var isVideoMode: Boolean = false
     private var isRecording: Boolean = false
     private var enableRawStream: Boolean = false
+    @Volatile
+    private var deviceOrientationDeg: Int = 0
+
+    fun setDeviceOrientation(degrees: Int) {
+        // Normalize to 0, 90, 180, 270
+        deviceOrientationDeg = ((degrees + 45) / 90 * 90) % 360
+    }
+
+    private fun computeJpegOrientation(lens: CameraLensInfo): Int {
+        val dev = deviceOrientationDeg
+        return if (lens.isFront) {
+            (lens.sensorOrientation - dev + 360) % 360
+        } else {
+            (lens.sensorOrientation + dev) % 360
+        }
+    }
 
     private var lastCaptureResult: TotalCaptureResult? = null
     private var pendingRawImage: Image? = null
@@ -369,9 +385,11 @@ class Camera2Controller(
             builder.set(CaptureRequest.SENSOR_SENSITIVITY, targetIso)
             builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, targetShutter)
         } else {
-            val aeMode = when (currentFlash) {
-                FlashMode.ON -> CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
-                FlashMode.AUTO -> CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH
+            val useTorch = currentFlash == FlashMode.TORCH && lens.hasFlash
+            val aeMode = when {
+                useTorch -> CaptureRequest.CONTROL_AE_MODE_ON
+                currentFlash == FlashMode.ON && lens.hasFlash -> CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+                currentFlash == FlashMode.AUTO && lens.hasFlash -> CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH
                 else -> CaptureRequest.CONTROL_AE_MODE_ON
             }
             builder.set(CaptureRequest.CONTROL_AE_MODE, aeMode)
@@ -384,7 +402,8 @@ class Camera2Controller(
         builder.set(CaptureRequest.CONTROL_AE_LOCK, currentManual.aeAfLocked)
         builder.set(
             CaptureRequest.FLASH_MODE,
-            if (currentFlash == FlashMode.TORCH) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
+            if (currentFlash == FlashMode.TORCH && lens.hasFlash) CaptureRequest.FLASH_MODE_TORCH
+            else CaptureRequest.FLASH_MODE_OFF
         )
 
         // Focus
@@ -412,9 +431,15 @@ class Camera2Controller(
             builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
         }
 
-        // High-quality noise reduction & edge mode for clean natural photos
+        // Maximum ISP quality flags for sharp, clean, natural photos
         builder.set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
         builder.set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
+        builder.set(
+            CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
+            CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY
+        )
+        builder.set(CaptureRequest.HOT_PIXEL_MODE, CaptureRequest.HOT_PIXEL_MODE_HIGH_QUALITY)
+        builder.set(CaptureRequest.TONEMAP_MODE, CaptureRequest.TONEMAP_MODE_HIGH_QUALITY)
     }
 
     fun capturePhoto(
@@ -430,51 +455,75 @@ class Camera2Controller(
         pendingJpegCallback = onJpegReady
         pendingRawStreamFactory = onRawStreamFactory
 
-        runCatching {
-            val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                addTarget(reader.surface)
-                if (enableRawStream && rawReader != null && lens.supportsRaw) {
-                    addTarget(rawReader!!.surface)
+        val executeStillCapture: (Boolean) -> Unit = { restoreTorchOff ->
+            runCatching {
+                val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                    addTarget(reader.surface)
+                    if (enableRawStream && rawReader != null && lens.supportsRaw) {
+                        addTarget(rawReader!!.surface)
+                    }
+                    set(CaptureRequest.JPEG_QUALITY, jpegQuality.coerceIn(80, 100).toByte())
+                    set(CaptureRequest.JPEG_ORIENTATION, computeJpegOrientation(lens))
                 }
-                set(CaptureRequest.JPEG_QUALITY, jpegQuality.coerceIn(80, 100).toByte())
-                set(CaptureRequest.JPEG_ORIENTATION, lens.sensorOrientation)
-            }
-            applyParametersToBuilder(builder)
+                applyParametersToBuilder(builder)
+                if (restoreTorchOff || (currentFlash == FlashMode.ON && lens.hasFlash)) {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                    builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+                }
 
-            session.capture(builder.build(), object : CameraCaptureSession.CaptureCallback() {
-                override fun onCaptureCompleted(
-                    session: CameraCaptureSession,
-                    request: CaptureRequest,
-                    result: TotalCaptureResult
-                ) {
-                    lastCaptureResult = result
-                    val rawFactory = pendingRawStreamFactory
-                    pendingRawStreamFactory = null
-                    val rawImg = pendingRawImage
-                    if (rawFactory != null && rawImg != null) {
-                        runCatching {
-                            val chars = cameraManager.getCameraCharacteristics(lens.cameraId)
-                            rawFactory.invoke()?.use { out ->
-                                DngCreator(chars, result).use { creator ->
-                                    val exifOrient = when (lens.sensorOrientation) {
-                                        90 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90
-                                        180 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180
-                                        270 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270
-                                        else -> androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+                session.capture(builder.build(), object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        result: TotalCaptureResult
+                    ) {
+                        lastCaptureResult = result
+                        if (restoreTorchOff) {
+                            updateRepeatingRequest()
+                        }
+                        val rawFactory = pendingRawStreamFactory
+                        pendingRawStreamFactory = null
+                        val rawImg = pendingRawImage
+                        if (rawFactory != null && rawImg != null) {
+                            runCatching {
+                                val chars = cameraManager.getCameraCharacteristics(lens.cameraId)
+                                val orient = computeJpegOrientation(lens)
+                                rawFactory.invoke()?.use { out ->
+                                    DngCreator(chars, result).use { creator ->
+                                        val exifOrient = when (orient) {
+                                            90 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90
+                                            180 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180
+                                            270 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270
+                                            else -> androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+                                        }
+                                        creator.setOrientation(exifOrient)
+                                        creator.writeImage(out, rawImg)
                                     }
-                                    creator.setOrientation(exifOrient)
-                                    creator.writeImage(out, rawImg)
                                 }
                             }
+                            rawImg.close()
+                            pendingRawImage = null
                         }
-                        rawImg.close()
-                        pendingRawImage = null
                     }
-                }
-            }, backgroundHandler)
-        }.onFailure {
-            pendingJpegCallback = null
-            onError(it.message ?: "Capture failed")
+                }, backgroundHandler)
+            }.onFailure {
+                if (restoreTorchOff) updateRepeatingRequest()
+                pendingJpegCallback = null
+                onError(it.message ?: "Capture failed")
+            }
+        }
+
+        // Honor / MagicOS reliable flash: briefly ignite torch for ON mode so exposure settles, then capture
+        if (currentFlash == FlashMode.ON && lens.hasFlash && previewRequestBuilder != null) {
+            runCatching {
+                val preBuilder = previewRequestBuilder!!
+                preBuilder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                preBuilder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+                session.setRepeatingRequest(preBuilder.build(), captureCallback, backgroundHandler)
+            }
+            backgroundHandler?.postDelayed({ executeStillCapture(true) }, 260L)
+        } else {
+            executeStillCapture(false)
         }
     }
 
@@ -514,7 +563,7 @@ class Camera2Controller(
                 device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                     addTarget(reader.surface)
                     set(CaptureRequest.JPEG_QUALITY, jpegQuality.coerceIn(85, 100).toByte())
-                    set(CaptureRequest.JPEG_ORIENTATION, lens.sensorOrientation)
+                    set(CaptureRequest.JPEG_ORIENTATION, computeJpegOrientation(lens))
                     applyParametersToBuilder(this)
                     if (lens.supportsManualSensor && currentManual.iso == null && currentManual.shutterSpeedNs == null) {
                         val evShift = evOffsets.getOrElse(idx) { 0 }
@@ -581,7 +630,7 @@ class Camera2Controller(
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 setAudioEncodingBitRate(192_000)
                 setAudioSamplingRate(48_000)
-                setOrientationHint(lens.sensorOrientation)
+                setOrientationHint(computeJpegOrientation(lens))
                 prepare()
             }
 
@@ -593,6 +642,9 @@ class Camera2Controller(
                 addTarget(previewSurface)
                 addTarget(recorderSurface)
                 set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(fps.coerceIn(24, 60), fps.coerceIn(24, 60)))
+                if (currentFlash == FlashMode.TORCH && lens.hasFlash) {
+                    set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+                }
                 applyParametersToBuilder(this)
             }
 

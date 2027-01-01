@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -138,6 +139,15 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else {
+                    BackHandler(enabled = screen != AppScreen.CAMERA) {
+                        screen = when (screen) {
+                            AppScreen.DIAGNOSTICS -> AppScreen.SETTINGS
+                            AppScreen.SETTINGS -> AppScreen.CAMERA
+                            AppScreen.GALLERY -> AppScreen.CAMERA
+                            AppScreen.CAMERA -> AppScreen.CAMERA
+                        }
+                    }
+
                     when (screen) {
                         AppScreen.CAMERA -> CameraScreen(
                             lenses = lenses,

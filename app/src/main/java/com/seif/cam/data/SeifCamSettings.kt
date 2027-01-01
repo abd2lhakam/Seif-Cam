@@ -32,7 +32,7 @@ class SeifCamSettings(context: Context) {
         set(value) = prefs.edit().putBoolean("save_raw_dng", value).apply()
 
     var jpegQuality: Int
-        get() = prefs.getInt("jpeg_quality", 98).coerceIn(80, 100)
+        get() = prefs.getInt("jpeg_quality", 100).coerceIn(80, 100)
         set(value) = prefs.edit().putInt("jpeg_quality", value.coerceIn(80, 100)).apply()
 
     var watermarkEnabled: Boolean
@@ -70,6 +70,10 @@ class SeifCamSettings(context: Context) {
     var videoFps: Int
         get() = prefs.getInt("video_fps", 30)
         set(value) = prefs.edit().putInt("video_fps", value).apply()
+
+    var aspectRatio: String
+        get() = prefs.getString("aspect_ratio", "4:3") ?: "4:3"
+        set(value) = prefs.edit().putString("aspect_ratio", value).apply()
 
     var honorCompatMode: Boolean
         get() = prefs.getBoolean("honor_compat_mode", true)

@@ -66,6 +66,7 @@ data class CameraLensInfo(
     val supportsManualSensor: Boolean,
     val supportsOis: Boolean,
     val supportsEis: Boolean = false,
+    val hasFlash: Boolean = false,
     val isoMin: Int,
     val isoMax: Int,
     val exposureMinNs: Long,

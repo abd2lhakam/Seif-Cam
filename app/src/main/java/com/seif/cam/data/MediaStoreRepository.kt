@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.media.MediaScannerConnection
 import android.provider.MediaStore
 import com.seif.cam.model.MediaItem
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,7 @@ class MediaStoreRepository(private val context: Context) {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/SeifCam")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/Camera")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -53,7 +54,7 @@ class MediaStoreRepository(private val context: Context) {
         } else {
             val dir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),
-                "SeifCam"
+                "Camera"
             )
             if (!dir.exists()) dir.mkdirs()
             val file = File(dir, fileName)
@@ -72,7 +73,7 @@ class MediaStoreRepository(private val context: Context) {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                     put(MediaStore.Images.Media.MIME_TYPE, "image/x-adobe-dng")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/SeifCam/RAW")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/Camera")
                 }
                 val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                     ?: return@withContext null
@@ -81,7 +82,7 @@ class MediaStoreRepository(private val context: Context) {
             } else {
                 val dir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),
-                    "SeifCam/RAW"
+                    "Camera"
                 )
                 if (!dir.exists()) dir.mkdirs()
                 val file = File(dir, fileName)
@@ -90,7 +91,7 @@ class MediaStoreRepository(private val context: Context) {
         }
 
     fun createVideoDestinationFile(): File {
-        val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "SeifCam")
+        val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "Camera")
         if (!dir.exists()) dir.mkdirs()
         return File(dir, "SEIF_VID_${timestamp()}.mp4")
     }
@@ -102,7 +103,7 @@ class MediaStoreRepository(private val context: Context) {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, sourceFile.name)
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/SeifCam")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/Camera")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
             val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
@@ -123,7 +124,7 @@ class MediaStoreRepository(private val context: Context) {
         } else {
             val targetDir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-                "SeifCam"
+                "Camera"
             )
             if (!targetDir.exists()) targetDir.mkdirs()
             val target = File(targetDir, sourceFile.name)
@@ -153,7 +154,7 @@ class MediaStoreRepository(private val context: Context) {
             "${MediaStore.Images.Media.DISPLAY_NAME} LIKE ?"
         }
         val imgArgs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            arrayOf("%SeifCam%")
+            arrayOf("%DCIM/Camera%")
         } else {
             arrayOf("SEIF%")
         }
@@ -210,7 +211,7 @@ class MediaStoreRepository(private val context: Context) {
             "${MediaStore.Video.Media.DISPLAY_NAME} LIKE ?"
         }
         val vidArgs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            arrayOf("%SeifCam%")
+            arrayOf("%DCIM/Camera%")
         } else {
             arrayOf("SEIF%")
         }
